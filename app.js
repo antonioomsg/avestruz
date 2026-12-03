@@ -171,4 +171,98 @@ $('f-login').addEventListener('submit', async e => {
 })();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------- Generar factura (datos editables; PDF en el móvil, copia en Supabase) ----------
+const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const FX_DEF = {
+  base: 3166.67, iva: 21, irpf: 7,
+  emisor: 'Antonio Ortiz Martínez-Sagrera\nDNI: 46267850S\nCalle Santa Engracia 122, 4ºB\n28003 Madrid, España\nEmail: antonio.ortizms@me.com',
+  cliente: 'SES2022 SL (SES Palma)\nCIF: B-72575624\nCalle Sagasta 1, 3E\n28004 Madrid, España\nEmail: info@sespalma.com',
+  concepto: m => `Servicios profesionales de consultoría externa prestados durante ${m},\ndistintos de las funciones propias del cargo de administrador:\n· Desarrollo, mantenimiento y soporte del software de gestión (CRM, portal B2B y automatizaciones).\n· Desarrollo y mantenimiento de la tienda online (Shopify) y marketing digital.\n· Análisis de datos de ventas, previsión de demanda y planificación de compras y producción.\n· Soporte técnico en contabilidad, conciliación bancaria y facturación.`,
+  desc: m => `Servicios profesionales, ${m} (mes completo)`
+};
+const eur2 = v => (+v || 0).toLocaleString('es-ES', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const r2 = v => Math.round((+v || 0) * 100) / 100;
+const nombreMes = ym => { const [a, m] = ym.split('-'); return MESES[+m - 1] + ' de ' + a; };
+const fx = () => ({ num: $('fx-num').value.trim(), fecha: $('fx-fecha').value, mes: $('fx-mes').value,
+  base: r2($('fx-base').value), iva: +$('fx-iva').value, irpf: +$('fx-irpf').value,
+  emisor: $('fx-emisor').value, cliente: $('fx-cliente').value, concepto: $('fx-concepto').value, desc: $('fx-desc').value });
+const cuentas = f => { const iva = r2(f.base * f.iva / 100), irpf = r2(f.base * f.irpf / 100); return {iva, irpf, total: r2(f.base + iva - irpf)}; };
+let fxHechas = [];
+
+async function siguienteNumero(){
+  const a = new Date().getFullYear(), nums = [];
+  const [e, p] = await Promise.all([sb.from('facturas_emitidas').select('numero'), sb.from('app_facturas').select('numero,datos,creada').order('creada', {ascending: false})]);
+  fxHechas = p.data || [];
+  for (const r of [...(e.data || []), ...fxHechas]) { const m = /^(\d{4})-(\d{3})$/.exec(r.numero); if (m && +m[1] === a) nums.push(+m[2]); }
+  return a + '-' + String((nums.length ? Math.max(...nums) : 0) + 1).padStart(3, '0');
+}
+function fxTotales(){
+  const f = fx(), c = cuentas(f);
+  $('fx-tot').innerHTML = `<div><span>Base</span><span>${eur2(f.base)} €</span></div><div><span>IVA ${esc(f.iva)} %</span><span>${eur2(c.iva)} €</span></div>
+    <div><span>IRPF ${esc(f.irpf)} %</span><span>−${eur2(c.irpf)} €</span></div><div><b>Total a cobrar</b><b>${eur2(c.total)} €</b></div>`;
+}
+function fxLista(){
+  $('fx-lista').innerHTML = fxHechas.length ? fxHechas.map(r => `<div class="card"><b>${esc(r.numero)}</b> · ${esc(nombreMes(r.datos.mes))} · ${eur2(cuentas(r.datos).total)} €</div>`).join('')
+    : '<p class="mut">Todavía ninguna.</p>';
+}
+async function fxRellena(){
+  const h = new Date(), mesPasado = new Date(h.getFullYear(), h.getMonth() - 1, 1);
+  const ym = mesPasado.getFullYear() + '-' + String(mesPasado.getMonth() + 1).padStart(2, '0');
+  $('fx-fecha').value = h.toISOString().slice(0, 10); $('fx-mes').value = ym;
+  $('fx-base').value = FX_DEF.base; $('fx-iva').value = FX_DEF.iva; $('fx-irpf').value = FX_DEF.irpf;
+  $('fx-emisor').value = FX_DEF.emisor; $('fx-cliente').value = FX_DEF.cliente;
+  $('fx-concepto').value = FX_DEF.concepto(nombreMes(ym)); $('fx-desc').value = FX_DEF.desc(nombreMes(ym));
+  try{ $('fx-num').value = await siguienteNumero(); }catch(e){}
+  fxTotales(); fxLista();
+}
+$('fx-mes').addEventListener('change', () => { const m = nombreMes($('fx-mes').value);
+  $('fx-concepto').value = FX_DEF.concepto(m); $('fx-desc').value = FX_DEF.desc(m); });
+$('f-fac').addEventListener('input', fxTotales);
+$('fx-reset').addEventListener('click', fxRellena);
+document.querySelector('.tab[data-v="facturas"]').addEventListener('click', () => { if (!$('fx-num').value) fxRellena(); });
+
+function fxPdf(f){
+  const {jsPDF} = window.jspdf, d = new jsPDF({unit: 'pt', format: 'a4'}), W = 595.28, c = cuentas(f);
+  const [a, m] = f.mes.split('-'), ult = new Date(+a, +m, 0).getDate(), fe = f.fecha.split('-');
+  let y = 60;
+  d.setFont('helvetica', 'bold'); d.setFontSize(18); d.text('FACTURA', W / 2, y, {align: 'center'}); y += 30;
+  d.setFont('helvetica', 'normal'); d.setFontSize(10);
+  for (const t of [`Factura Nº: ${f.num}`, `Fecha de emisión: ${fe[2]}/${fe[1]}/${fe[0]}`, `Periodo facturado: 1 – ${ult} ${MESES[+m - 1]} ${a}`]){ d.text(t, 50, y); y += 14; }
+  y += 16; d.setFont('helvetica', 'bold'); d.text('EMISOR', 50, y); d.text('CLIENTE', 320, y); y += 14; d.setFont('helvetica', 'normal');
+  const em = f.emisor.split('\n'), cl = f.cliente.split('\n');
+  for (let i = 0; i < Math.max(em.length, cl.length); i++){ d.text(em[i] || '', 50, y); d.text(cl[i] || '', 320, y); y += 13; }
+  y += 24; d.setFont('helvetica', 'bold'); d.text('CONCEPTO', 50, y); y += 14; d.setFont('helvetica', 'normal');
+  for (const l of f.concepto.split('\n')) for (const s of d.splitTextToSize(l, W - 100)){ d.text(s, 50, y); y += 13; }
+  y += 17; d.setFont('helvetica', 'bold'); d.text('Descripción', 55, y); d.text('Importe (€)', W - 55, y, {align: 'right'});
+  d.line(50, y + 4, W - 50, y + 4); y += 22; d.setFont('helvetica', 'normal');
+  d.text(d.splitTextToSize(f.desc, 380)[0] || '', 55, y); d.text(eur2(f.base), W - 55, y, {align: 'right'}); y += 36;
+  for (const [l, v, b] of [['Base imponible', f.base], [`IVA ${f.iva}%`, c.iva], [`IRPF ${f.irpf}%`, -c.irpf], ['TOTAL FACTURA', c.total, 1]]){
+    d.setFont('helvetica', b ? 'bold' : 'normal'); d.text(l, 320, y); d.text(eur2(v), W - 55, y, {align: 'right'}); y += 15; }
+  y += 30; d.setFont('helvetica', 'normal'); d.setFontSize(8);
+  d.text(`Factura emitida conforme al régimen general del IVA y con retención de IRPF del ${f.irpf}%, según lo establecido en la normativa`, 50, y);
+  d.text('fiscal vigente para profesionales autónomos (art. 95.1 RIRPF, inicio de actividad 2025).', 50, y + 11);
+  return d.output('blob');
+}
+$('f-fac').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = fx();
+  if (!/^\d{4}-\d{3}$/.test(f.num)) { toast('El número debe ser tipo 2026-016'); return; }
+  if (fxHechas.some(r => r.numero === f.num) && !confirm(`La ${f.num} ya existe. ¿Sustituirla? Si ya la enviaste, haz mejor una rectificativa.`)) return;
+  ocupado(true);
+  try{
+    const blob = fxPdf(f), nombre = `Factura_${f.num}.pdf`;
+    const [a, b] = await Promise.all([
+      sb.from('app_facturas').upsert({numero: f.num, datos: f}),
+      sb.storage.from('extractos').upload('facturas/' + nombre, blob, {contentType: 'application/pdf', upsert: true})]);
+    if (a.error || b.error) throw (a.error || b.error);
+    const file = new File([blob], nombre, {type: 'application/pdf'});
+    if (navigator.canShare && navigator.canShare({files: [file]})) await navigator.share({files: [file], title: nombre}).catch(() => {});
+    else { const u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = nombre; l.click(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
+    toast(`${f.num} generada. Tu Mac la archiva`);
+    $('fx-num').value = await siguienteNumero(); fxLista();
+  }catch(err){ toast('No se ha podido guardar la factura'); }
+  finally{ ocupado(false); }
+});
+
 }
