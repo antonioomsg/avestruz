@@ -124,6 +124,13 @@ $('f-login').addEventListener('submit', async e => {
   if (!data.session && !localStorage.getItem('avestruz')){ await minimo; muestraLogin(); return; }
   if (!data.session){ muestraLogin(); return; }
   muestraApp();
+  // Vuelta de autorizar un banco: guarda el código para que el Mac abra la sesión con el banco.
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('code') && qs.get('state')){
+    const r = await sb.from('banco_codigos').upsert({state:qs.get('state'), code:qs.get('code')});
+    history.replaceState(null, '', location.pathname);
+    toast(r.error ? 'No se ha podido guardar la autorización del banco' : 'Banco autorizado. Ya puedes volver');
+  }
   try{ await carga(); }catch(e){ toast('No se han podido leer los datos'); }
   await minimo; splashOff();
 })();
