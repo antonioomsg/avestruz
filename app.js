@@ -68,6 +68,8 @@ function render(){
   if (pend.length){ const x = pend[0], d = dias(x.fecha);
     $('next').innerHTML = `<span class="mut">Próximo paso · ${fd(x.fecha)}, ${cuando(d)}</span><p style="font-size:19px;font-weight:800;margin:6px 0 4px">${esc(x.paso)}</p><span class="mut">${x.quien === 'Antonio' ? 'Te toca a ti' : 'Le toca a ' + esc(x.quien)}${x.importe ? ' · ' + eur(x.importe) : ''}</span>`;
   } else $('next').innerHTML = '<p style="font-size:19px;font-weight:800;margin:0">Plan completo.</p>';
+  if (D.banco_link){ const a = document.createElement('a'); a.href = D.banco_link.url; a.className = 'btn'; a.style.cssText = 'display:grid;place-items:center;text-decoration:none;margin:0 0 12px';
+    a.textContent = 'Autorizar ' + D.banco_link.banco; if (/^https:\/\/[a-z.]*enablebanking\.com\//.test(D.banco_link.url)) $('next').after(a); }
   const K = D.kpis || {};
   $('kpis').innerHTML = [['Tienes hoy', K.hoy, K.hoy_nota], ['Puedes gastar al mes en 2027', K.gasto_mes_2027, 'sin tocar lo de Hacienda'], ['Te debe SES', K.debe_ses, 'facturas emitidas y noviembre'], ['Falta apartar a 31/12', -K.falta_apartar, 'desde febrero ya llegas']]
     .map(([t, v, s]) => `<div class="card"><span class="mut">${t}</span><b class="n ${v < 0 ? 'neg' : ''}">${eur(Math.abs(v))}</b><span class="mut">${esc(s)}</span></div>`).join('');
