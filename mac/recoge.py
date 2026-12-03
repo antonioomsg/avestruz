@@ -64,6 +64,38 @@ def extractos() -> int:
     return n
 
 
+# ---------- 1b. Facturas generadas en la app ----------
+FACTURAS = Path.home() / "proyectos/autonomo_antonio/facturas"
+CSV_FAC = Path.home() / "proyectos/autonomo_antonio/datos/facturas_emitidas.csv"
+MES = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"]
+
+
+def facturas() -> int:
+    import calendar, csv
+    filas = http("GET", f"{SB}/rest/v1/app_facturas?select=numero,datos", headers=sbh()) or []
+    hechas = {r[0] for r in csv.reader(CSV_FAC.open(encoding="utf-8"))}
+    FACTURAS.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for r in filas:
+        num, d = r["numero"], r["datos"]
+        pdf = FACTURAS / f"Factura_{num}.pdf"
+        b = http("GET", f"{SB}/storage/v1/object/extractos/facturas/Factura_{num}.pdf", headers=sbh(), raw=True)
+        if not pdf.exists() or pdf.read_bytes() != b:
+            pdf.write_bytes(b)
+        if num in hechas:
+            continue
+        a, m = map(int, d["mes"].split("-"))
+        with CSV_FAC.open("a", encoding="utf-8", newline="") as f:
+            csv.writer(f).writerow([num, d["fecha"], f"{MES[m-1]} {a}", "SES2022 SL" if "SES2022" in d["cliente"] else d["cliente"].split("\n")[0],
+                                    d["base"], d["iva"], d["irpf"], "", "Generada en Avestruz", "",
+                                    f"{a}-{m:02d}-{calendar.monthrange(a, m)[1]:02d}"])
+        print("factura", num)
+        n += 1
+    if n:
+        subprocess.run([str(ACTUALIZA)], check=False)
+    return n
+
+
 # ---------- 2. Avisos de compra con tarjeta (Gmail) ----------
 def gmail_token() -> str:
     cred = json.loads(GMAIL_CRED.read_text())
@@ -126,7 +158,7 @@ def avisos() -> int:
 
 if __name__ == "__main__":
     print("==", dt.datetime.now().isoformat(timespec="seconds"))
-    for paso in (extractos, avisos):
+    for paso in (extractos, facturas, avisos):
         try:
             paso()
         except Exception as e:  # un paso caído no tumba al otro
