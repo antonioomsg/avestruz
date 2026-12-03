@@ -26,15 +26,17 @@ const splashOff = () => $('splash').classList.add('off');
 async function carga(){
   ocupado(true);
   try{
-    const [datos, pasos, alertas, mk] = await Promise.all([
+    const [datos, pasos, alertas, mk, saldos, movs] = await Promise.all([
       sb.from('app_datos').select('clave,valor'),
       sb.from('plan_pasos').select('fecha,quien,paso,importe').order('fecha'),
       sb.from('alertas').select('alerta,anio,detalle,gravedad'),
-      sb.from('app_marcas').select('clave,hecho')
+      sb.from('app_marcas').select('clave,hecho'),
+      sb.from('banco_saldos').select('cuenta,saldo,actualizado,valid_until'),
+      sb.from('banco_movimientos').select('cuenta,fecha,importe,concepto,contraparte,estado').order('fecha',{ascending:false}).limit(40)
     ]);
     for (const r of [datos, pasos, alertas, mk]) if (r.error) throw r.error;
     D = Object.fromEntries(datos.data.map(r => [r.clave, r.valor]));
-    D.pasos = pasos.data; D.alertas = alertas.data;
+    D.pasos = pasos.data; D.alertas = alertas.data; D.saldos = saldos.data || []; D.movs = movs.data || [];
     marcas = new Set(mk.data.filter(r => r.hecho).map(r => r.clave));
     try{ localStorage.setItem('avestruz', JSON.stringify({D, marcas:[...marcas], t:Date.now()})); }catch(e){}
     $('sub').textContent = 'Actualizado ' + new Date().toLocaleString('es-ES', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
@@ -70,14 +72,19 @@ function render(){
   } else $('next').innerHTML = '<p style="font-size:19px;font-weight:800;margin:0">Plan completo.</p>';
   if (D.banco_link){ const a = document.createElement('a'); a.href = D.banco_link.url; a.className = 'btn'; a.style.cssText = 'display:grid;place-items:center;text-decoration:none;margin:0 0 12px';
     a.textContent = 'Autorizar ' + D.banco_link.banco; if (/^https:\/\/[a-z.]*enablebanking\.com\//.test(D.banco_link.url)) $('next').after(a); }
-  const K = D.kpis || {};
-  $('kpis').innerHTML = [['Tienes hoy', K.hoy, K.hoy_nota], ['Puedes gastar al mes en 2027', K.gasto_mes_2027, 'sin tocar lo de Hacienda'], ['Te debe SES', K.debe_ses, 'facturas emitidas y noviembre'], ['Falta apartar a 31/12', -K.falta_apartar, 'desde febrero ya llegas']]
+  const K = D.kpis || {}, SAL = D.saldos || [];
+  const total = SAL.length ? SAL.reduce((a, x) => a + (+x.saldo || 0), 0) : K.hoy;
+  const nota = SAL.length ? SAL.map(x => x.cuenta.split(' ')[0] + ' ' + eur(x.saldo)).join(' · ') : K.hoy_nota;
+  $('kpis').innerHTML = [['Tienes ahora', total, nota], ['Puedes gastar al mes en 2027', K.gasto_mes_2027, 'sin tocar lo de Hacienda'], ['Te debe SES', K.debe_ses, 'facturas emitidas y noviembre'], ['Falta apartar a 31/12', -K.falta_apartar, 'desde febrero ya llegas']]
     .map(([t, v, s]) => `<div class="card"><span class="mut">${t}</span><b class="n ${v < 0 ? 'neg' : ''}">${eur(Math.abs(v))}</b><span class="mut">${esc(s)}</span></div>`).join('');
   const fila = x => { const h = marcas.has(kPaso(x)), d = dias(x.fecha), k = esc(kPaso(x));
     return `<div class="step${h ? ' done' : ''}${!h && d < 0 ? ' late' : ''}"><div class="d">${fd(x.fecha)}<small>${h ? 'hecho' : cuando(d)}</small></div><div class="t"><span class="who ${esc(x.quien)}">${x.quien === 'Antonio' ? 'Tú' : esc(x.quien)}</span>${esc(x.paso)}${x.importe ? ` <b class="n">${eur(x.importe)}</b>` : ''}</div><button class="chk" data-k="${k}" aria-label="Marcar hecho" aria-pressed="${h}">${tick}</button></div>`; };
   $('pasos').innerHTML = P.map(fila).join('');
   const sem = pend.filter(x => dias(x.fecha) <= 7);
   $('semana').innerHTML = sem.length ? sem.map(fila).join('') : '<p class="mut">Nada con fecha en los próximos 7 días.</p>';
+  const caduca = (D.saldos || []).map(x => [x.cuenta, dias(String(x.valid_until).slice(0,10))]).filter(([, d]) => d <= 15);
+  $('movs').innerHTML = (caduca.length ? `<p class="neg">${caduca.map(([c, d]) => esc(c) + ': el permiso del banco caduca ' + cuando(d)).join('<br>')}</p>` : '') +
+    ((D.movs || []).length ? D.movs.map(m => `<div class="row" style="grid-template-columns:52px minmax(0,1fr) auto"><span class="mut">${fd(m.fecha)}</span><span>${esc(m.contraparte || m.concepto || '')}<br><span class="mut">${esc(m.cuenta.split(' ')[0])}${m.estado === 'PDNG' ? ' · pendiente' : ''}</span></span><b class="n ${m.importe < 0 ? '' : 'pos'}">${m.importe > 0 ? '+' : ''}${eur(m.importe)}</b></div>`).join('') : '<p class="mut">Sin movimientos todavía.</p>');
   const C = D.caja || [], mx = Math.max(1, ...C.map(r => Math.max(r[1], r[2])));
   $('caja').innerHTML = C.map(r => `<div class="row"><span>${esc(r[0])}</span><div class="bar"><i style="width:${r[1]/mx*100}%"></i><u style="left:${r[2]/mx*100}%"></u></div><span class="n ${r[1] < r[2] ? 'neg' : ''}">${eur(r[1])}</span></div>`).join('');
   $('esc').innerHTML = (D.escenarios || []).map(r => `<tr><td>${esc(r[0])}</td><td class="num n ${r[1] < 0 ? 'neg' : ''}">${eur(r[1])}</td><td class="n">${esc(r[2])}</td></tr>`).join('');
@@ -107,7 +114,16 @@ document.addEventListener('click', e => {
   if (t){ document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t));
     document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === t.dataset.v)); window.scrollTo(0, 0); }
 });
-$('refrescar').addEventListener('click', () => { if (D) carga().catch(() => toast('Sin conexión')); });
+async function bancos(){
+  ocupado(true);
+  try{ const {data, error} = await sb.functions.invoke('banco', {method:'POST'});
+    if (error) throw error;
+    const err = Object.entries(data || {}).filter(([, v]) => v.error).map(([k]) => k);
+    if (err.length) toast('No ha respondido: ' + err.join(', '));
+  }catch(e){ toast('Los bancos no responden ahora'); }
+  finally{ ocupado(false); }
+}
+$('refrescar').addEventListener('click', async () => { if (!D) return; await bancos(); carga().catch(() => toast('Sin conexión')); });
 
 function muestraApp(){ $('login').classList.remove('on'); $('app').hidden = false; $('nav').hidden = false; }
 function muestraLogin(){ $('login').classList.add('on'); $('app').hidden = true; $('nav').hidden = true; splashOff(); }
