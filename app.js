@@ -125,6 +125,22 @@ async function bancos(){
 }
 $('refrescar').addEventListener('click', async () => { if (!D) return; await bancos(); carga().catch(() => toast('Sin conexión')); });
 
+async function subeCompartidos(){
+  if (!('caches' in window)) return;
+  const c = await caches.open('compartidos'), ks = await c.keys();
+  if (!ks.length) return;
+  ocupado(true); let ok = 0;
+  for (const k of ks){
+    const partes = new URL(k.url).pathname.split('/'), nombre = decodeURIComponent(partes.pop()), ts = partes.pop();
+    const r = await c.match(k), blob = await r.blob();
+    const ruta = 'nuevos/' + new Date(+ts).toISOString().slice(0,19).replace(/[:T]/g,'-') + '_' + nombre.replace(/[^\w.\-]+/g,'_');
+    const {error} = await sb.storage.from('extractos').upload(ruta, blob, {contentType: blob.type || 'application/octet-stream', upsert: true});
+    if (!error){ await c.delete(k); ok++; }
+  }
+  ocupado(false);
+  if (history.state === null && location.search) history.replaceState(null, '', location.pathname);
+  toast(ok ? (ok === 1 ? 'Extracto recibido: tu Mac lo añadirá en unos minutos' : ok + ' extractos recibidos') : 'No se ha podido subir el extracto');
+}
 function muestraApp(){ $('login').classList.remove('on'); $('app').hidden = false; $('nav').hidden = false; }
 function muestraLogin(){ $('login').classList.add('on'); $('app').hidden = true; $('nav').hidden = true; splashOff(); }
 
@@ -149,6 +165,7 @@ $('f-login').addEventListener('submit', async e => {
     history.replaceState(null, '', location.pathname);
     toast(r.error ? 'No se ha podido guardar la autorización del banco' : 'Banco autorizado. Ya puedes volver');
   }
+  await subeCompartidos();
   try{ await carga(); }catch(e){ toast('No se han podido leer los datos'); }
   await minimo; splashOff();
 })();
