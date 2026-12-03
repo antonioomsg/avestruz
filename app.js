@@ -123,7 +123,7 @@ async function bancos(){
   }catch(e){ toast('Los bancos no responden ahora'); }
   finally{ ocupado(false); }
 }
-$('refrescar').addEventListener('click', async () => { if (!D) return; await bancos(); carga().catch(() => toast('Sin conexión')); });
+$('refrescar').addEventListener('click', async () => { if (!D) return; await bancos(); carga().then(avisoFactura).catch(() => toast('Sin conexión')); });
 
 async function subeCompartidos(){
   if (!('caches' in window)) return;
@@ -166,7 +166,7 @@ $('f-login').addEventListener('submit', async e => {
     toast(r.error ? 'No se ha podido guardar la autorización del banco' : 'Banco autorizado. Ya puedes volver');
   }
   await subeCompartidos();
-  try{ await carga(); }catch(e){ toast('No se han podido leer los datos'); }
+  try{ await carga(); avisoFactura().catch(() => {}); }catch(e){ toast('No se han podido leer los datos'); }
   await minimo; splashOff();
 })();
 
@@ -207,8 +207,7 @@ function fxLista(){
     : '<p class="mut">Todavía ninguna.</p>';
 }
 async function fxRellena(){
-  const h = new Date(), mesPasado = new Date(h.getFullYear(), h.getMonth() - 1, 1);
-  const ym = mesPasado.getFullYear() + '-' + String(mesPasado.getMonth() + 1).padStart(2, '0');
+  const h = new Date(), ym = mesAFacturar() || ymDe(new Date(h.getFullYear(), h.getMonth() - 1, 1));
   $('fx-fecha').value = h.toISOString().slice(0, 10); $('fx-mes').value = ym;
   $('fx-base').value = FX_DEF.base; $('fx-iva').value = FX_DEF.iva; $('fx-irpf').value = FX_DEF.irpf;
   $('fx-emisor').value = FX_DEF.emisor; $('fx-cliente').value = FX_DEF.cliente;
@@ -244,6 +243,27 @@ function fxPdf(f){
   d.text('fiscal vigente para profesionales autónomos (art. 95.1 RIRPF, inicio de actividad 2025).', 50, y + 11);
   return d.output('blob');
 }
+
+// Aviso en «Hoy»: del día 28 a fin de mes (y hasta el 10 del siguiente) recuerda generar la factura del mes.
+const ymDe = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+function mesAFacturar(){
+  const h = new Date(), d = h.getDate();
+  if (d >= 28) return ymDe(h);
+  if (d <= 10) return ymDe(new Date(h.getFullYear(), h.getMonth() - 1, 1));
+  return null;
+}
+async function avisoFactura(){
+  document.getElementById('aviso-fac')?.remove();
+  const ym = mesAFacturar(); if (!ym) return;
+  const [e, p] = await Promise.all([sb.from('facturas_emitidas').select('numero,devengo'), sb.from('app_facturas').select('numero,datos')]);
+  const hecha = (e.data || []).some(r => String(r.devengo || '').startsWith(ym)) || (p.data || []).some(r => r.datos?.mes === ym);
+  if (hecha) return;
+  const b = document.createElement('button'); b.id = 'aviso-fac'; b.className = 'btn'; b.style.margin = '0 0 12px';
+  b.textContent = 'Toca generar la factura de ' + nombreMes(ym);
+  b.onclick = () => { document.querySelector('.tab[data-v="facturas"]').click(); fxRellena().then(() => { $('fx-mes').value = ym; $('fx-mes').dispatchEvent(new Event('change')); }); };
+  $('next').before(b);
+}
+
 $('f-fac').addEventListener('submit', async e => {
   e.preventDefault();
   const f = fx();
@@ -260,7 +280,7 @@ $('f-fac').addEventListener('submit', async e => {
     if (navigator.canShare && navigator.canShare({files: [file]})) await navigator.share({files: [file], title: nombre}).catch(() => {});
     else { const u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = nombre; l.click(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
     toast(`${f.num} generada. Tu Mac la archiva`);
-    $('fx-num').value = await siguienteNumero(); fxLista();
+    $('fx-num').value = await siguienteNumero(); fxLista(); avisoFactura().catch(() => {});
   }catch(err){ toast('No se ha podido guardar la factura'); }
   finally{ ocupado(false); }
 });
