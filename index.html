@@ -73,6 +73,14 @@ textarea{width:100%;font:15px Figtree,system-ui,sans-serif;padding:12px;border:1
 #f-fac label{display:block;margin:12px 0 4px;font-weight:700}
 input{width:100%;font:16px Figtree,system-ui,sans-serif;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
 .btn{margin-top:18px;width:100%;min-height:48px;border:0;border-radius:12px;background:var(--navy);color:#fff;font:800 17px Figtree,system-ui,sans-serif;cursor:pointer}
+.dos{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+select{width:100%;font:16px Figtree,system-ui,sans-serif;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);min-height:48px}
+.chkl{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:15px}.chkl input{width:22px;height:22px}
+#f-prev label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}#f-prev .chkl{color:var(--ink)}
+.mes{border-bottom:1px solid var(--line)}.mes summary{list-style:none;cursor:pointer}.mes summary::-webkit-details-marker{display:none}
+.mes .bar i.neg{background:var(--red)}.det{font-size:14px;padding:0 0 10px 68px}.det div{display:flex;justify-content:space-between;gap:10px}
+.pv{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.del{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--red);font-size:20px;cursor:pointer}
 .err{color:var(--red);margin-top:10px;font-weight:600}
 .toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(76px + env(safe-area-inset-top,0px));background:var(--navy);color:#fff;padding:8px 14px;border-radius:99px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:9}
 .toast.on{opacity:1}
@@ -136,10 +144,25 @@ input{width:100%;font:16px Figtree,system-ui,sans-serif;padding:12px;border:1px 
 <section id="dinero">
   <h2>Últimos movimientos</h2>
   <div class="card" id="movs"></div>
-  <h2>Tu caja aguanta si SES paga a tiempo</h2>
-  <p class="mut">Saldo a final de mes (Bankinter + Revolut) y lo que es de Hacienda dentro de ese saldo. Escenario base.</p>
-  <div class="legend"><span>Saldo</span><span class="r">Lo de Hacienda</span></div>
+  <h2 id="caja-tit">Caja estimada, mes a mes</h2>
+  <p class="mut" id="caja-sub">Parte de lo que tienes hoy en Bankinter y Revolut. Suma tus ingresos estimados y los cobros de SES del plan, y resta tu gasto medio y los pagos a Hacienda del plan.</p>
+  <div class="legend"><span>Saldo a final de mes</span><span class="r">En negativo</span></div>
   <div id="caja"></div>
+  <h3>Tus ingresos y gastos estimados</h3>
+  <form id="f-prev" class="card" autocomplete="off">
+    <label for="pv-concepto">Concepto</label><input id="pv-concepto" required maxlength="80" placeholder="Por ejemplo, factura SES">
+    <div class="dos">
+      <div><label for="pv-tipo">Tipo</label><select id="pv-tipo"><option value="1">Ingreso</option><option value="-1">Gasto</option></select></div>
+      <div><label for="pv-importe">Importe (€)</label><input id="pv-importe" type="number" inputmode="decimal" min="0" step="0.01" required></div>
+    </div>
+    <div class="dos">
+      <div><label for="pv-desde">Mes</label><input id="pv-desde" type="month" required></div>
+      <div><label for="pv-hasta">Hasta (si se repite)</label><input id="pv-hasta" type="month"></div>
+    </div>
+    <label class="chkl"><input id="pv-cada" type="checkbox"> Se repite cada mes</label>
+    <button class="btn" type="submit">Añadir a la caja</button>
+  </form>
+  <div class="card" id="prevs"></div>
   <h3>Si las cosas salen distintas</h3>
   <div class="card" style="padding:4px 12px"><table><thead><tr><th>Escenario</th><th class="num">Peor saldo</th><th>Cuándo</th></tr></thead><tbody id="esc"></tbody></table></div>
   <p class="note" id="nota-caja"></p>

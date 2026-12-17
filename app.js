@@ -26,17 +26,18 @@ const splashOff = () => $('splash').classList.add('off');
 async function carga(){
   ocupado(true);
   try{
-    const [datos, pasos, alertas, mk, saldos, movs] = await Promise.all([
+    const [datos, pasos, alertas, mk, saldos, movs, prevs] = await Promise.all([
       sb.from('app_datos').select('clave,valor'),
       sb.from('plan_pasos').select('fecha,quien,paso,importe').order('fecha'),
       sb.from('alertas').select('alerta,anio,detalle,gravedad'),
       sb.from('app_marcas').select('clave,hecho'),
       sb.from('banco_saldos').select('cuenta,saldo,actualizado,valid_until'),
-      sb.from('banco_movimientos').select('cuenta,fecha,importe,concepto,contraparte,estado').order('fecha',{ascending:false}).limit(40)
+      sb.from('banco_movimientos').select('cuenta,fecha,importe,concepto,contraparte,estado').order('fecha',{ascending:false}).limit(40),
+      sb.from('caja_previsiones').select('id,concepto,importe,desde,hasta').order('desde')
     ]);
     for (const r of [datos, pasos, alertas, mk]) if (r.error) throw r.error;
     D = Object.fromEntries(datos.data.map(r => [r.clave, r.valor]));
-    D.pasos = pasos.data; D.alertas = alertas.data; D.saldos = saldos.data || []; D.movs = movs.data || [];
+    D.pasos = pasos.data; D.alertas = alertas.data; D.saldos = saldos.data || []; D.movs = movs.data || []; D.prevs = prevs.data || [];
     marcas = new Set(mk.data.filter(r => r.hecho).map(r => r.clave));
     try{ localStorage.setItem('avestruz', JSON.stringify({D, marcas:[...marcas], t:Date.now()})); }catch(e){}
     $('sub').textContent = 'Actualizado ' + new Date().toLocaleString('es-ES', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
@@ -85,8 +86,7 @@ function render(){
   const caduca = (D.saldos || []).map(x => [x.cuenta, dias(String(x.valid_until).slice(0,10))]).filter(([, d]) => d <= 15);
   $('movs').innerHTML = (caduca.length ? `<p class="neg">${caduca.map(([c, d]) => esc(c) + ': el permiso del banco caduca ' + cuando(d)).join('<br>')}</p>` : '') +
     ((D.movs || []).length ? D.movs.map(m => `<div class="row" style="grid-template-columns:52px minmax(0,1fr) auto"><span class="mut">${fd(m.fecha)}</span><span>${esc(m.contraparte || m.concepto || '')}<br><span class="mut">${esc(m.cuenta.split(' ')[0])}${m.estado === 'PDNG' ? ' · pendiente' : ''}</span></span><b class="n ${m.importe < 0 ? '' : 'pos'}">${m.importe > 0 ? '+' : ''}${eur(m.importe)}</b></div>`).join('') : '<p class="mut">Sin movimientos todavía.</p>');
-  const C = D.caja || [], mx = Math.max(1, ...C.map(r => Math.max(r[1], r[2])));
-  $('caja').innerHTML = C.map(r => `<div class="row"><span>${esc(r[0])}</span><div class="bar"><i style="width:${r[1]/mx*100}%"></i><u style="left:${r[2]/mx*100}%"></u></div><span class="n ${r[1] < r[2] ? 'neg' : ''}">${eur(r[1])}</span></div>`).join('');
+  cajaRender();
   $('esc').innerHTML = (D.escenarios || []).map(r => `<tr><td>${esc(r[0])}</td><td class="num n ${r[1] < 0 ? 'neg' : ''}">${eur(r[1])}</td><td class="n">${esc(r[2])}</td></tr>`).join('');
   $('anios').innerHTML = (D.anios || []).map(r => `<tr><td><b>${esc(r[0])}</b></td><td class="num n ${r[1] > 0 ? 'pos' : r[1] < 0 ? 'neg' : ''}">${r[1] > 0 ? '+' : ''}${eur(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
   $('d26').innerHTML = (D.deducciones_2026 || []).map(r => `<tr><td>${esc(r[0])}</td><td class="num n pos">+${eur(r[1])}</td></tr>`).join('');
@@ -96,6 +96,58 @@ function render(){
   $('docs').innerHTML = (D.papeles || []).map(r => { const h = marcas.has(kPapel(r));
     return `<div class="step${h ? ' done' : ''}" style="grid-template-columns:minmax(0,1fr) 44px"><div class="t"><b>${esc(r[0])}</b><br><span class="mut">${esc(r[1])}</span></div><button class="chk" data-k="${esc(kPapel(r))}" aria-label="Lo tengo" aria-pressed="${h}">${tick}</button></div>`; }).join('');
 }
+
+// ---- Caja estimada: saldo de hoy + ingresos estimados + cobros de SES − gasto medio − pagos del plan
+const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+const MC = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+const nomMes = ym => { const [y, m] = ym.split('-'); return MC[m - 1] + ' ' + y.slice(2); };
+function cajaRender(){
+  const SAL = D.saldos || [], inicio = SAL.reduce((a, x) => a + (+x.saldo || 0), 0);
+  const gm = (D.gasto_medio || {}).media || 0, hoyYM = ymd(hoy);
+  const meses = []; for (let i = 0; i < 12; i++) meses.push(ymd(new Date(hoy.getFullYear(), hoy.getMonth() + i, 1)));
+  const lineas = Object.fromEntries(meses.map(m => [m, []]));
+  const mete = (ym, txt, imp) => { const m = ym < hoyYM ? hoyYM : ym; if (lineas[m]) lineas[m].push([txt, imp]); };
+  const finMes = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0).getDate();
+  meses.forEach((m, i) => { if (gm) lineas[m].push(['Gasto de vida (media de 6 meses)', -(i ? gm : Math.round(gm * (finMes - hoy.getDate() + 1) / finMes))]); });
+  for (const x of D.pasos || []) {
+    if (!x.importe || marcas.has(kPaso(x))) continue;
+    if (x.quien === 'SES' && /^Pagar/.test(x.paso)) mete(x.fecha.slice(0, 7), 'Cobro de SES: ' + x.paso.replace(/^Pagar /, ''), +x.importe);
+    else if (x.quien === 'Antonio') mete(x.fecha.slice(0, 7), x.paso.split(/ \(|: /)[0], -x.importe);
+  }
+  for (const p of D.prevs || []) {
+    const d = String(p.desde).slice(0, 7), h = p.hasta ? String(p.hasta).slice(0, 7) : d;
+    for (const m of meses) if (m >= d && m <= h) lineas[m].push([p.concepto, +p.importe]);
+  }
+  let saldo = inicio; const filas = meses.map(m => { const L = lineas[m], ent = L.filter(l => l[1] > 0).reduce((a, l) => a + l[1], 0), sal = L.filter(l => l[1] < 0).reduce((a, l) => a + l[1], 0); saldo += ent + sal; return {m, L, ent, sal, saldo}; });
+  const mx = Math.max(1, ...filas.map(f => Math.abs(f.saldo))), peor = filas.reduce((a, f) => f.saldo < a.saldo ? f : a, filas[0]);
+  $('caja-tit').textContent = peor.saldo < 0 ? 'Te quedas en negativo en ' + nomMes(peor.m) + ' (' + eur(peor.saldo) + ')' : 'La caja aguanta los próximos 12 meses';
+  $('caja').innerHTML = `<div class="row" style="font-weight:700"><span>Hoy</span><span></span><span class="n">${eur(inicio)}</span></div>` + filas.map(f => `<details class="mes"><summary class="row"><span>${nomMes(f.m)}</span><div class="bar"><i class="${f.saldo < 0 ? 'neg' : ''}" style="width:${Math.abs(f.saldo) / mx * 100}%"></i></div><span class="n ${f.saldo < 0 ? 'neg' : ''}">${eur(f.saldo)}</span></summary><div class="det">${f.L.map(l => `<div><span>${esc(l[0])}</span><b class="n ${l[1] > 0 ? 'pos' : ''}">${l[1] > 0 ? '+' : ''}${eur(l[1])}</b></div>`).join('')}<div class="mut"><span>Entra ${eur(f.ent)} · sale ${eur(-f.sal)}</span></div></div></details>`).join('');
+  $('prevs').innerHTML = (D.prevs || []).length ? D.prevs.map(p => { const d = String(p.desde).slice(0, 7), h = p.hasta ? String(p.hasta).slice(0, 7) : null;
+    return `<div class="pv"><span>${esc(p.concepto)}<br><span class="mut">${h && h !== d ? 'De ' + nomMes(d) + ' a ' + nomMes(h) : nomMes(d)}</span></span><b class="n ${+p.importe > 0 ? 'pos' : ''}">${+p.importe > 0 ? '+' : ''}${eur(p.importe)}</b><button class="del" data-id="${esc(p.id)}" aria-label="Quitar">×</button></div>`; }).join('')
+    : '<p class="mut" style="margin:0">Aún no has metido ninguna estimación. Añade arriba lo que esperas cobrar o pagar.</p>';
+}
+$('pv-desde').value = ymd(hoy);
+$('pv-cada').addEventListener('change', e => { if (e.target.checked && !$('pv-hasta').value) $('pv-hasta').value = ymd(new Date(hoy.getFullYear(), hoy.getMonth() + 11, 1)); });
+$('f-prev').addEventListener('submit', async e => {
+  e.preventDefault();
+  const imp = Math.abs(parseFloat(String($('pv-importe').value).replace(',', '.'))) * +$('pv-tipo').value;
+  const d = $('pv-desde').value, cada = $('pv-cada').checked, h = cada ? ($('pv-hasta').value || ymd(new Date(hoy.getFullYear(), hoy.getMonth() + 11, 1))) : d;
+  if (!d || !isFinite(imp) || !imp) { toast('Falta el importe o el mes'); return; }
+  if (h < d) { toast('«Hasta» va antes que el mes'); return; }
+  ocupado(true);
+  const r = await sb.from('caja_previsiones').insert({concepto: $('pv-concepto').value.trim(), importe: imp, desde: d + '-01', hasta: h + '-01'}).select('id,concepto,importe,desde,hasta');
+  ocupado(false);
+  if (r.error) { toast('No se ha podido guardar. ¿Hay conexión?'); return; }
+  D.prevs = [...(D.prevs || []), ...r.data].sort((a, b) => String(a.desde).localeCompare(String(b.desde)));
+  $('pv-concepto').value = ''; $('pv-importe').value = ''; $('pv-cada').checked = false; $('pv-hasta').value = '';
+  cajaRender(); toast('Añadido a la caja');
+});
+$('prevs').addEventListener('click', async e => {
+  const b = e.target.closest('.del'); if (!b) return;
+  ocupado(true); const r = await sb.from('caja_previsiones').delete().eq('id', b.dataset.id); ocupado(false);
+  if (r.error) { toast('No se ha podido quitar'); return; }
+  D.prevs = D.prevs.filter(p => p.id !== b.dataset.id); cajaRender(); toast('Quitado');
+});
 
 async function marca(k){
   const h = !marcas.has(k);
