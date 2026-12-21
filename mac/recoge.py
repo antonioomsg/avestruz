@@ -25,7 +25,7 @@ ENV = dict(l.split("=", 1) for l in (D / "supabase.env").read_text().splitlines(
 SB = "https://dpmfvzshhdwyahbyjcoq.supabase.co"
 SR = ENV["SUPABASE_SERVICE"].strip()
 DESTINO = Path.home() / "proyectos/autonomo_antonio/extractos/compartidos"
-ACTUALIZA = Path.home() / "Desktop/Antonio - Finanzas y Hacienda/11 Base de datos vida/actualiza_diario.sh"
+ACTUALIZA = Path.home() / "proyectos/autonomo_antonio/vida/actualiza_diario.sh"
 GMAIL_CRED = Path.home() / ".gmail-mcp/credentials_personal.json"
 GMAIL_KEYS = Path.home() / ".gmail-mcp/gcp-oauth.keys.json"
 

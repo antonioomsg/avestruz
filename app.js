@@ -6,7 +6,7 @@ const sb = window.supabase.createClient(URL_SB, ANON, {auth:{persistSession:true
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const eur = v => (v<0?'−':'') + Math.abs(Math.round(+v||0)).toLocaleString('es-ES') + ' €';
+const eur = v => (v<0?'−':'') + Math.abs(Math.round(+v||0)).toLocaleString('es-ES', {useGrouping: 'always'}) + ' €';
 const fd = s => { const [, m, d] = String(s).split('-'); return d + '/' + m; };
 const hoy = new Date(); hoy.setHours(0,0,0,0);
 const dias = s => Math.round((new Date(s + 'T00:00:00') - hoy) / 864e5);
@@ -16,8 +16,10 @@ const AVE = $('tpl-ave').innerHTML;
 $('splash-ave').innerHTML = AVE;
 $('busy').innerHTML = AVE;
 
+const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const nombreMes = ym => { const [a, m] = ym.split('-'); return MESES[+m - 1] + ' de ' + a; };
 let D = null;            // datos de la base
-let marcas = new Set();  // claves marcadas como hechas
+let marcas = new Map();  // clave → hecho, lo que Antonio ha marcado o desmarcado
 let pendientes = 0;
 const ocupado = on => { pendientes += on ? 1 : -1; $('busy').classList.toggle('on', pendientes > 0); };
 const toast = t => { const e = $('toast'); e.textContent = t; e.classList.add('on'); setTimeout(() => e.classList.remove('on'), 2200); };
@@ -26,24 +28,25 @@ const splashOff = () => $('splash').classList.add('off');
 async function carga(){
   ocupado(true);
   try{
-    const [datos, pasos, alertas, mk, saldos, movs, prevs] = await Promise.all([
+    const [datos, pasos, alertas, mk, saldos, movs, prevs, fac] = await Promise.all([
       sb.from('app_datos').select('clave,valor'),
-      sb.from('plan_pasos').select('fecha,quien,paso,importe').order('fecha'),
+      sb.from('plan_pasos').select('id,fecha,quien,paso,importe,hecho,detalle,grupo,tipo').order('fecha'),
       sb.from('alertas').select('alerta,anio,detalle,gravedad'),
       sb.from('app_marcas').select('clave,hecho'),
       sb.from('banco_saldos').select('cuenta,saldo,actualizado,valid_until'),
       sb.from('banco_movimientos').select('cuenta,fecha,importe,concepto,contraparte,estado').order('fecha',{ascending:false}).limit(40),
-      sb.from('caja_previsiones').select('id,concepto,importe,desde,hasta').order('desde')
+      sb.from('caja_previsiones').select('id,concepto,importe,desde,hasta').order('desde'),
+      sb.from('facturas_emitidas').select('numero,fecha_emision,neto,cobrada')
     ]);
-    for (const r of [datos, pasos, alertas, mk]) if (r.error) throw r.error;
+    for (const r of [datos, pasos, alertas, mk, saldos, prevs, fac]) if (r.error) throw r.error;
     D = Object.fromEntries(datos.data.map(r => [r.clave, r.valor]));
-    D.pasos = pasos.data; D.alertas = alertas.data; D.saldos = saldos.data || []; D.movs = movs.data || []; D.prevs = prevs.data || [];
-    marcas = new Set(mk.data.filter(r => r.hecho).map(r => r.clave));
-    try{ localStorage.setItem('avestruz', JSON.stringify({D, marcas:[...marcas], t:Date.now()})); }catch(e){}
+    D.pasos = pasos.data; D.alertas = alertas.data; D.saldos = saldos.data || []; D.movs = movs.data || []; D.prevs = prevs.data || []; D.facturas = fac.data;
+    marcas = new Map(mk.data.map(r => [r.clave, r.hecho]));
+    try{ localStorage.setItem('avestruz2', JSON.stringify({D, marcas:[...marcas], t:Date.now()})); }catch(e){}
     $('sub').textContent = 'Actualizado ' + new Date().toLocaleString('es-ES', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
   }catch(e){
-    const c = JSON.parse(localStorage.getItem('avestruz') || 'null');
-    if (c){ D = c.D; marcas = new Set(c.marcas); $('sub').textContent = 'Sin conexión · datos del ' + new Date(c.t).toLocaleDateString('es-ES'); }
+    const c = JSON.parse(localStorage.getItem('avestruz2') || 'null');
+    if (c){ D = c.D; marcas = new Map(c.marcas); $('sub').textContent = 'Sin conexión · datos del ' + new Date(c.t).toLocaleDateString('es-ES'); }
     else throw e;
   }finally{ ocupado(false); }
   render();
@@ -60,70 +63,106 @@ function ostrich(p){
   ${p <= 0.08 ? '<path d="M272 172 Q300 148 330 172Z" fill="#D4A85A"/>' : ''}${head}`;
 }
 
-const kPaso = x => 'paso:' + x.fecha + '|' + x.paso;
+const kPaso = x => 'paso:' + (x.id || x.fecha + '|' + x.paso);
 const kPapel = r => 'papel:' + r[0];
+// Lo que marca Antonio manda; si no ha tocado el paso, vale la fecha de «hecho» del plan.
+const hecho = x => marcas.has(kPaso(x)) ? marcas.get(kPaso(x)) : !!x.hecho;
+const QUIEN = {Antonio: 'Tú', Gmail: 'Sale solo'};
+const nQuien = q => QUIEN[q] || q;
+const signo = v => (v > 0 ? '+' : '') + eur(v);
+// Importe tal y como afecta a Antonio: lo suyo sale, lo de SES entra, lo de Hacienda ya trae su signo.
+const impacto = x => x.importe ? (x.quien === 'Antonio' ? -x.importe : +x.importe) : 0;
+
+function filaPaso(x){
+  const h = hecho(x), d = dias(x.fecha), imp = impacto(x);
+  const tuyo = x.quien === 'Antonio' || x.quien === 'SES';
+  return `<div class="step${h ? ' done' : ''}${!h && d < 0 && x.tipo !== 'espera' ? ' late' : ''}">
+    <div class="d">${fd(h && x.hecho ? x.hecho : x.fecha)}<small>${h ? 'hecho' : cuando(d)}</small></div>
+    <div class="t"><span class="who ${esc(x.quien.replace(/\W/g, ''))}">${esc(nQuien(x.quien))}</span><span class="tt">${esc(x.paso)}</span>${imp ? ` <b class="n ${imp > 0 ? 'pos' : ''}">${signo(imp)}</b>` : ''}
+    ${x.detalle ? `<details class="mas"><summary>Ver más</summary><p>${esc(x.detalle)}</p></details>` : ''}</div>
+    ${tuyo || h ? `<button class="chk" data-k="${esc(kPaso(x))}" aria-label="Marcar hecho: ${esc(x.paso)}" aria-pressed="${h}">${tick}</button>` : '<span></span>'}</div>`;
+}
+const porMeses = L => { let mes = ''; return L.map(x => { const m = x.fecha.slice(0, 7), t = m === mes ? '' : `<h3 class="mesp">${nombreMes(m)}</h3>`; mes = m; return t + filaPaso(x); }).join(''); };
 
 function render(){
-  const P = D.pasos || [], n = P.length, hechos = P.filter(x => marcas.has(kPaso(x))).length;
-  ostrich(n ? hechos / n : 0);
-  $('proglab').textContent = hechos === 0 ? 'Cabeza bajo tierra: 0 de ' + n + ' pasos' : hechos === n ? '¡Fuera! ' + n + ' de ' + n + ' pasos' : 'Saliendo: ' + hechos + ' de ' + n + ' pasos';
-  const pend = P.filter(x => !marcas.has(kPaso(x)));
-  if (pend.length){ const x = pend[0], d = dias(x.fecha);
-    $('next').innerHTML = `<span class="mut">Próximo paso · ${fd(x.fecha)}, ${cuando(d)}</span><p style="font-size:19px;font-weight:800;margin:6px 0 4px">${esc(x.paso)}</p><span class="mut">${x.quien === 'Antonio' ? 'Te toca a ti' : 'Le toca a ' + esc(x.quien)}${x.importe ? ' · ' + eur(x.importe) : ''}</span>`;
-  } else $('next').innerHTML = '<p style="font-size:19px;font-weight:800;margin:0">Plan completo.</p>';
-  if (D.banco_link){ const a = document.createElement('a'); a.href = D.banco_link.url; a.className = 'btn'; a.style.cssText = 'display:grid;place-items:center;text-decoration:none;margin:0 0 12px';
+  const T = D.pasos || [], P = T.filter(x => x.tipo !== 'guardado'), G = T.filter(x => x.tipo === 'guardado');
+  const H = P.filter(hecho), pend = P.filter(x => !hecho(x)), n = P.length;
+  const vistos = new Set(), lista = pend.filter(x => !x.grupo || !vistos.has(x.grupo) && vistos.add(x.grupo));  // de los plazos, solo el siguiente
+  ostrich(n ? H.length / n : 0);
+  $('proglab').textContent = H.length === 0 ? 'Cabeza bajo tierra: 0 de ' + n + ' pasos' : H.length === n ? '¡Fuera! ' + n + ' de ' + n + ' pasos' : 'Saliendo: ' + H.length + ' de ' + n + ' pasos';
+  const x0 = pend.find(x => x.quien === 'Antonio');
+  if (x0) $('next').innerHTML = `<span class="mut">Lo próximo que te toca · ${fd(x0.fecha)}, ${cuando(dias(x0.fecha))}</span><p style="font-size:19px;font-weight:800;margin:6px 0 4px">${esc(x0.paso)}</p><span class="mut">${esc(x0.detalle || '')}</span>`;
+  else $('next').innerHTML = '<p style="font-size:19px;font-weight:800;margin:0">No te toca nada.</p>';
+  $('banco-link')?.remove();
+  if (D.banco_link){ const a = document.createElement('a'); a.id = 'banco-link'; a.href = D.banco_link.url; a.className = 'btn'; a.style.cssText = 'display:grid;place-items:center;text-decoration:none;margin:0 0 12px';
     a.textContent = 'Autorizar ' + D.banco_link.banco; if (/^https:\/\/[a-z.]*enablebanking\.com\//.test(D.banco_link.url)) $('next').after(a); }
-  const K = D.kpis || {}, SAL = D.saldos || [];
-  const total = SAL.length ? SAL.reduce((a, x) => a + (+x.saldo || 0), 0) : K.hoy;
-  const nota = SAL.length ? SAL.map(x => x.cuenta.split(' ')[0] + ' ' + eur(x.saldo)).join(' · ') : K.hoy_nota;
-  $('kpis').innerHTML = [['Tienes ahora', total, nota], ['Puedes gastar al mes en 2027', K.gasto_mes_2027, 'sin tocar lo de Hacienda'], ['Te debe SES', K.debe_ses, 'facturas emitidas y noviembre'], ['Falta apartar a 31/12', -K.falta_apartar, 'desde febrero ya llegas']]
-    .map(([t, v, s]) => `<div class="card"><span class="mut">${t}</span><b class="n ${v < 0 ? 'neg' : ''}">${eur(Math.abs(v))}</b><span class="mut">${esc(s)}</span></div>`).join('');
-  const fila = x => { const h = marcas.has(kPaso(x)), d = dias(x.fecha), k = esc(kPaso(x));
-    return `<div class="step${h ? ' done' : ''}${!h && d < 0 ? ' late' : ''}"><div class="d">${fd(x.fecha)}<small>${h ? 'hecho' : cuando(d)}</small></div><div class="t"><span class="who ${esc(x.quien)}">${x.quien === 'Antonio' ? 'Tú' : esc(x.quien)}</span>${esc(x.paso)}${x.importe ? ` <b class="n">${eur(x.importe)}</b>` : ''}</div><button class="chk" data-k="${k}" aria-label="Marcar hecho" aria-pressed="${h}">${tick}</button></div>`; };
-  $('pasos').innerHTML = P.map(fila).join('');
-  const sem = pend.filter(x => dias(x.fecha) <= 7);
-  $('semana').innerHTML = sem.length ? sem.map(fila).join('') : '<p class="mut">Nada con fecha en los próximos 7 días.</p>';
-  const caduca = (D.saldos || []).map(x => [x.cuenta, dias(String(x.valid_until).slice(0,10))]).filter(([, d]) => d <= 15);
+  const SAL = D.saldos || [], total = SAL.reduce((a, x) => a + (+x.saldo || 0), 0);
+  const deuda = (D.facturas || []).filter(f => !f.cobrada && dias(f.fecha_emision) <= 0);
+  const lim = new Date(hoy.getFullYear(), hoy.getMonth() + 3, 1), prox = pend.filter(x => impacto(x) < 0 && new Date(x.fecha + 'T00:00:00') < lim);
+  $('kpis').innerHTML = [
+    ['Tienes ahora', total, SAL.map(x => x.cuenta.split(' ')[0] + ' ' + eur(x.saldo)).join(' · ')],
+    ['Te debe SES', deuda.reduce((a, f) => a + (+f.neto || 0), 0), deuda.length + ' facturas sin cobrar'],
+    ['Para Hacienda', -prox.reduce((a, x) => a + impacto(x), 0), 'hasta final de ' + MESES[new Date(lim - 1).getMonth()]],
+    ['Gastas al mes', (D.gasto_medio || {}).media || 0, 'media de 6 meses, sin la Visa']]
+    .map(([t, v, s]) => `<div class="card"><span class="mut">${t}</span><b class="n">${eur(v)}</b><span class="mut">${esc(s)}</span></div>`).join('');
+  $('viene').innerHTML = lista.slice(0, 6).map(filaPaso).join('');
+  $('pasos').innerHTML = porMeses(lista);
+  $('hechos-n').textContent = 'Hecho (' + H.length + ')';
+  $('hechos').innerHTML = H.slice().reverse().map(filaPaso).join('');
+  $('caja-guardado').hidden = !G.length;
+  $('guardado').innerHTML = G.map(x => `<div class="al"><b>${esc(x.paso)}</b><span class="mut">${esc(x.detalle)}</span></div>`).join('');
+  const viejo = D.al_dia ? Math.floor((Date.now() - new Date(D.al_dia)) / 864e5) : 0;
+  $('aviso-dia').hidden = viejo < 3; $('aviso-dia').textContent = 'El plan no se actualiza desde hace ' + viejo + ' días. Tu Mac lo hace cada mañana si está encendido.';
+  const caduca = SAL.map(x => [x.cuenta, dias(String(x.valid_until).slice(0,10))]).filter(([, d]) => d <= 15);
   $('movs').innerHTML = (caduca.length ? `<p class="neg">${caduca.map(([c, d]) => esc(c) + ': el permiso del banco caduca ' + cuando(d)).join('<br>')}</p>` : '') +
-    ((D.movs || []).length ? D.movs.map(m => `<div class="row" style="grid-template-columns:52px minmax(0,1fr) auto"><span class="mut">${fd(m.fecha)}</span><span>${esc(m.contraparte || m.concepto || '')}<br><span class="mut">${esc(m.cuenta.split(' ')[0])}${m.estado === 'PDNG' ? ' · pendiente' : ''}</span></span><b class="n ${m.importe < 0 ? '' : 'pos'}">${m.importe > 0 ? '+' : ''}${eur(m.importe)}</b></div>`).join('') : '<p class="mut">Sin movimientos todavía.</p>');
+    ((D.movs || []).length ? D.movs.map(m => `<div class="row" style="grid-template-columns:52px minmax(0,1fr) auto"><span class="mut">${fd(m.fecha)}</span><span>${esc(m.contraparte || m.concepto || '')}<br><span class="mut">${esc(m.cuenta.split(' ')[0])}${m.estado === 'PDNG' ? ' · pendiente' : ''}</span></span><b class="n ${m.importe < 0 ? '' : 'pos'}">${signo(m.importe)}</b></div>`).join('') : '<p class="mut">Sin movimientos todavía.</p>');
   cajaRender();
-  $('esc').innerHTML = (D.escenarios || []).map(r => `<tr><td>${esc(r[0])}</td><td class="num n ${r[1] < 0 ? 'neg' : ''}">${eur(r[1])}</td><td class="n">${esc(r[2])}</td></tr>`).join('');
-  $('anios').innerHTML = (D.anios || []).map(r => `<tr><td><b>${esc(r[0])}</b></td><td class="num n ${r[1] > 0 ? 'pos' : r[1] < 0 ? 'neg' : ''}">${r[1] > 0 ? '+' : ''}${eur(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+  $('anios').innerHTML = (D.anios || []).map(r => `<tr><td><b>${esc(r[0])}</b></td><td class="num n ${r[1] > 0 ? 'pos' : r[1] < 0 ? 'neg' : ''}">${signo(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
   $('d26').innerHTML = (D.deducciones_2026 || []).map(r => `<tr><td>${esc(r[0])}</td><td class="num n pos">+${eur(r[1])}</td></tr>`).join('');
   $('nota-caja').textContent = D.nota_caja || ''; $('nota-favor').textContent = D.nota_favor || '';
-  const AL = (D.alertas || []).filter(a => !/no aplica/i.test(a.gravedad || ''));
-  $('alertas').innerHTML = AL.length ? AL.map(a => `<div class="al"><b>${esc(a.alerta)} · ${esc(a.anio)}</b><span class="mut">${esc(a.detalle)}</span></div>`).join('') : '<p class="mut">Sin alertas abiertas.</p>';
-  $('docs').innerHTML = (D.papeles || []).map(r => { const h = marcas.has(kPapel(r));
-    return `<div class="step${h ? ' done' : ''}" style="grid-template-columns:minmax(0,1fr) 44px"><div class="t"><b>${esc(r[0])}</b><br><span class="mut">${esc(r[1])}</span></div><button class="chk" data-k="${esc(kPapel(r))}" aria-label="Lo tengo" aria-pressed="${h}">${tick}</button></div>`; }).join('');
+  const AL = {}; for (const a of D.alertas || []) if (!/no aplica/i.test(a.gravedad || '')) (AL[a.alerta] ||= []).push(a);
+  $('alertas').innerHTML = Object.entries(AL).map(([k, L]) => `<details class="al"><summary><b>${esc(k)} (${L.length})</b></summary>${L.map(a => `<p class="mut">${esc(a.anio)} · ${esc(a.detalle)}</p>`).join('')}</details>`).join('') || '<p class="mut">Sin avisos abiertos.</p>';
+  $('docs').innerHTML = (D.papeles || []).map(r => { const h = !!marcas.get(kPapel(r));
+    return `<div class="step${h ? ' done' : ''}" style="grid-template-columns:minmax(0,1fr) 44px"><div class="t"><b class="tt">${esc(r[0])}</b><br><span class="mut">${esc(r[1])}</span></div><button class="chk" data-k="${esc(kPapel(r))}" aria-label="Lo tengo: ${esc(r[0])}" aria-pressed="${h}">${tick}</button></div>`; }).join('');
 }
 
-// ---- Caja estimada: saldo de hoy + ingresos estimados + cobros de SES − gasto medio − pagos del plan
+// ---- Caja estimada: saldo de hoy + ingresos estimados + cobros de SES − gasto medio − pagos del plan.
+// Lo que puede devolver Hacienda no se cuenta.
 const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 const MC = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
 const nomMes = ym => { const [y, m] = ym.split('-'); return MC[m - 1] + ' ' + y.slice(2); };
-function cajaRender(){
-  const SAL = D.saldos || [], inicio = SAL.reduce((a, x) => a + (+x.saldo || 0), 0);
-  const gm = (D.gasto_medio || {}).media || 0, hoyYM = ymd(hoy);
-  const meses = []; for (let i = 0; i < 12; i++) meses.push(ymd(new Date(hoy.getFullYear(), hoy.getMonth() + i, 1)));
-  const lineas = Object.fromEntries(meses.map(m => [m, []]));
+const masMeses = (ym, k) => { const [y, m] = ym.split('-').map(Number); return ymd(new Date(y, m - 1 + k, 1)); };
+function calculaCaja({tarde = 0, visa = 0} = {}){
+  const inicio = (D.saldos || []).reduce((a, x) => a + (+x.saldo || 0), 0), gm = (D.gasto_medio || {}).media || 0, hoyYM = ymd(hoy);
+  const meses = Array.from({length: 13}, (_, i) => masMeses(hoyYM, i)), lineas = Object.fromEntries(meses.map(m => [m, []]));
   const mete = (ym, txt, imp) => { const m = ym < hoyYM ? hoyYM : ym; if (lineas[m]) lineas[m].push([txt, imp]); };
-  const finMes = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0).getDate();
-  meses.forEach((m, i) => { if (gm) lineas[m].push(['Gasto de vida (media de 6 meses)', -(i ? gm : Math.round(gm * (finMes - hoy.getDate() + 1) / finMes))]); });
+  const finMes = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0).getDate(), resto = (finMes - hoy.getDate() + 1) / finMes;
+  meses.forEach((m, i) => { const f = i ? 1 : resto;
+    if (gm) mete(m, 'Gasto de vida (media de 6 meses)', -Math.round(gm * f));
+    if (visa) mete(m, 'Visa', -Math.round(visa * f)); });
   for (const x of D.pasos || []) {
-    if (!x.importe || marcas.has(kPaso(x))) continue;
-    if (x.quien === 'SES' && /^Pagar/.test(x.paso)) mete(x.fecha.slice(0, 7), 'Cobro de SES: ' + x.paso.replace(/^Pagar /, ''), +x.importe);
-    else if (x.quien === 'Antonio') mete(x.fecha.slice(0, 7), x.paso.split(/ \(|: /)[0], -x.importe);
+    const imp = impacto(x);
+    if (!imp || hecho(x) || x.tipo === 'guardado' || (imp > 0 && x.quien !== 'SES')) continue;
+    mete(masMeses(x.fecha.slice(0, 7), imp > 0 ? tarde : 0), (imp > 0 ? 'SES: ' : '') + x.paso, imp);
   }
   for (const p of D.prevs || []) {
-    const d = String(p.desde).slice(0, 7), h = p.hasta ? String(p.hasta).slice(0, 7) : d;
-    for (const m of meses) if (m >= d && m <= h) lineas[m].push([p.concepto, +p.importe]);
+    const d = String(p.desde).slice(0, 7), h = p.hasta ? String(p.hasta).slice(0, 7) : d, k = +p.importe > 0 && /\bSES\b/.test(p.concepto) ? tarde : 0;
+    for (const m of meses) { const o = masMeses(m, -k); if (o >= d && o <= h) lineas[m].push([p.concepto, +p.importe]); }
   }
-  let saldo = inicio; const filas = meses.map(m => { const L = lineas[m], ent = L.filter(l => l[1] > 0).reduce((a, l) => a + l[1], 0), sal = L.filter(l => l[1] < 0).reduce((a, l) => a + l[1], 0); saldo += ent + sal; return {m, L, ent, sal, saldo}; });
-  const mx = Math.max(1, ...filas.map(f => Math.abs(f.saldo))), peor = filas.reduce((a, f) => f.saldo < a.saldo ? f : a, filas[0]);
-  $('caja-tit').textContent = peor.saldo < 0 ? 'Te quedas en negativo en ' + nomMes(peor.m) + ' (' + eur(peor.saldo) + ')' : 'La caja aguanta los próximos 12 meses';
-  $('caja').innerHTML = `<div class="row" style="font-weight:700"><span>Hoy</span><span></span><span class="n">${eur(inicio)}</span></div>` + filas.map(f => `<details class="mes"><summary class="row"><span>${nomMes(f.m)}</span><div class="bar"><i class="${f.saldo < 0 ? 'neg' : ''}" style="width:${Math.abs(f.saldo) / mx * 100}%"></i></div><span class="n ${f.saldo < 0 ? 'neg' : ''}">${eur(f.saldo)}</span></summary><div class="det">${f.L.map(l => `<div><span>${esc(l[0])}</span><b class="n ${l[1] > 0 ? 'pos' : ''}">${l[1] > 0 ? '+' : ''}${eur(l[1])}</b></div>`).join('')}<div class="mut"><span>Entra ${eur(f.ent)} · sale ${eur(-f.sal)}</span></div></div></details>`).join('');
+  let saldo = inicio;
+  const filas = meses.map(m => { const L = lineas[m], ent = L.filter(l => l[1] > 0).reduce((a, l) => a + l[1], 0), sal = L.filter(l => l[1] < 0).reduce((a, l) => a + l[1], 0); saldo += ent + sal; return {m, L, ent, sal, saldo}; });
+  return {inicio, filas, peor: filas.reduce((a, f) => f.saldo < a.saldo ? f : a, filas[0])};
+}
+function cajaRender(){
+  const {inicio, filas, peor} = calculaCaja(), mx = Math.max(1, ...filas.map(f => Math.abs(f.saldo)));
+  const mal = filas.find(f => f.saldo < 0);
+  $('caja-tit').textContent = mal ? 'Te quedas en negativo en ' + nomMes(mal.m) + (mal === peor ? ' (' + eur(mal.saldo) + ')' : '; lo peor, ' + nomMes(peor.m) + ' (' + eur(peor.saldo) + ')') : 'La caja aguanta los próximos 12 meses';
+  $('caja').innerHTML = `<div class="row" style="font-weight:700"><span>Hoy</span><span></span><span class="n">${eur(inicio)}</span></div>` + filas.map(f => `<details class="mes"><summary class="row"><span>${nomMes(f.m)}</span><div class="bar"><i class="${f.saldo < 0 ? 'neg' : ''}" style="width:${Math.abs(f.saldo) / mx * 100}%"></i></div><span class="n ${f.saldo < 0 ? 'neg' : ''}">${eur(f.saldo)}</span></summary><div class="det">${f.L.map(l => `<div><span>${esc(l[0])}</span><b class="n ${l[1] > 0 ? 'pos' : ''}">${signo(l[1])}</b></div>`).join('')}<div class="mut"><span>Entra ${eur(f.ent)} · sale ${eur(-f.sal)}</span></div></div></details>`).join('');
+  const visa = D.visa_mes || 0;
+  $('esc').innerHTML = [['SES paga a tiempo', {}], ['SES paga 3 meses tarde', {tarde: 3}], ['Pagas tú la Visa', {visa}]]
+    .map(([t, o]) => { const p = calculaCaja(o).peor; return `<tr><td>${t}</td><td class="num n ${p.saldo < 0 ? 'neg' : ''}">${eur(p.saldo)}</td><td class="n">${nomMes(p.m)}</td></tr>`; }).join('');
   $('prevs').innerHTML = (D.prevs || []).length ? D.prevs.map(p => { const d = String(p.desde).slice(0, 7), h = p.hasta ? String(p.hasta).slice(0, 7) : null;
-    return `<div class="pv"><span>${esc(p.concepto)}<br><span class="mut">${h && h !== d ? 'De ' + nomMes(d) + ' a ' + nomMes(h) : nomMes(d)}</span></span><b class="n ${+p.importe > 0 ? 'pos' : ''}">${+p.importe > 0 ? '+' : ''}${eur(p.importe)}</b><button class="del" data-id="${esc(p.id)}" aria-label="Quitar">×</button></div>`; }).join('')
+    return `<div class="pv"><span>${esc(p.concepto)}<br><span class="mut">${h && h !== d ? 'De ' + nomMes(d) + ' a ' + nomMes(h) : nomMes(d)}</span></span><b class="n ${+p.importe > 0 ? 'pos' : ''}">${signo(p.importe)}</b><button class="del" data-id="${esc(p.id)}" aria-label="Quitar">×</button></div>`; }).join('')
     : '<p class="mut" style="margin:0">Aún no has metido ninguna estimación. Añade arriba lo que esperas cobrar o pagar.</p>';
 }
 $('pv-desde').value = ymd(hoy);
@@ -150,18 +189,17 @@ $('prevs').addEventListener('click', async e => {
 });
 
 async function marca(k){
-  const h = !marcas.has(k);
-  h ? marcas.add(k) : marcas.delete(k);
-  render(); ocupado(true);
-  const r = h ? await sb.from('app_marcas').upsert({clave:k, hecho:true, actualizado:new Date().toISOString()})
-              : await sb.from('app_marcas').delete().eq('clave', k);
+  const x = (D.pasos || []).find(p => kPaso(p) === k), tenia = marcas.has(k), antes = marcas.get(k), h = !(x ? hecho(x) : antes);
+  marcas.set(k, h); render(); ocupado(true);
+  const r = await sb.from('app_marcas').upsert({clave:k, hecho:h, actualizado:new Date().toISOString()});
   ocupado(false);
-  if (r.error){ h ? marcas.delete(k) : marcas.add(k); render(); toast('No se ha podido guardar. ¿Hay conexión?'); }
+  if (r.error){ tenia ? marcas.set(k, antes) : marcas.delete(k); render(); toast('No se ha podido guardar. ¿Hay conexión?'); }
   else toast(h ? 'Guardado' : 'Desmarcado');
 }
 
 document.addEventListener('click', e => {
   const b = e.target.closest('.chk'); if (b){ marca(b.dataset.k); return; }
+  if (e.target.closest('#ver-plan')){ document.querySelector('.tab[data-v="plan"]').click(); return; }
   const t = e.target.closest('.tab');
   if (t){ document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t));
     document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === t.dataset.v)); window.scrollTo(0, 0); }
@@ -207,7 +245,7 @@ $('f-login').addEventListener('submit', async e => {
 (async () => {
   const minimo = new Promise(r => setTimeout(r, 1800));   // una vuelta entera del avestruz
   const {data} = await sb.auth.getSession();
-  if (!data.session && !localStorage.getItem('avestruz')){ await minimo; muestraLogin(); return; }
+  if (!data.session && !localStorage.getItem('avestruz2')){ await minimo; muestraLogin(); return; }
   if (!data.session){ muestraLogin(); return; }
   muestraApp();
   // Vuelta de autorizar un banco: guarda el código para que el Mac abra la sesión con el banco.
@@ -225,13 +263,11 @@ $('f-login').addEventListener('submit', async e => {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // ---------- Generar factura (datos editables; PDF en el móvil, copia en Supabase) ----------
-const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 // Los datos de la factura (emisor, cliente, textos e importe) son privados: vienen de Supabase, app_datos.factura_def.
 const fxDef = () => ({base: '', iva: 21, irpf: 7, emisor: '', cliente: '', concepto: '', desc: '', ...((D && D.factura_def) || {})});
 const conMes = (t, m) => String(t).replaceAll('{mes}', m);
-const eur2 = v => (+v || 0).toLocaleString('es-ES', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const eur2 = v => (+v || 0).toLocaleString('es-ES', {minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always'});
 const r2 = v => Math.round((+v || 0) * 100) / 100;
-const nombreMes = ym => { const [a, m] = ym.split('-'); return MESES[+m - 1] + ' de ' + a; };
 const fx = () => ({ num: $('fx-num').value.trim(), fecha: $('fx-fecha').value, mes: $('fx-mes').value,
   base: r2($('fx-base').value), iva: +$('fx-iva').value, irpf: +$('fx-irpf').value,
   emisor: $('fx-emisor').value, cliente: $('fx-cliente').value, concepto: $('fx-concepto').value, desc: $('fx-desc').value });

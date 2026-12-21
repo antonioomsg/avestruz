@@ -36,7 +36,9 @@ p{margin:0 0 10px}.mut{color:var(--mut);font-size:14px}
 .next{background:var(--navy);color:#fff;border:0}.next .mut{color:#C9D0DE}
 .step{display:grid;grid-template-columns:62px minmax(0,1fr) 44px;gap:10px;align-items:start;padding:12px 0;border-bottom:1px solid var(--line)}
 .step .d{font-weight:800;font-size:20px;line-height:1.1}.step .d small{display:block;font-size:13px;font-weight:600;color:var(--mut)}
-.step.done .t{text-decoration:line-through;color:var(--mut)}.late .d{color:var(--red)}
+.step.done .t{color:var(--mut)}.step.done .tt{text-decoration:line-through}
+.mas summary{color:var(--mut);font-size:14px;font-weight:600;cursor:pointer;padding:6px 0;min-height:32px}.mas p{font-size:15px;color:var(--mut);margin:0}
+.mesp::first-letter{text-transform:uppercase}.pleg{border-top:1px solid var(--line);margin-top:18px}.pleg>summary{font-size:17px;font-weight:800;padding:14px 0;cursor:pointer}.late .d{color:var(--red)}
 .who{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:99px;background:var(--sand2);margin-right:6px}
 .who.SES{background:light-dark(#DCE3F2,#2A3757)}.who.Zinco{background:light-dark(#E4EFE5,#22392C)}
 .chk{width:44px;height:44px;border-radius:12px;border:2px solid var(--line);background:var(--card);display:grid;place-items:center;cursor:pointer}
@@ -52,7 +54,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--sand);outline-o
 table{width:100%;border-collapse:collapse;font-size:15px}
 th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:13px;color:var(--mut);font-weight:600}td.num,th.num{text-align:right}
-.al{padding:10px 0;border-bottom:1px solid var(--line)}.al b{display:block}
+.al{padding:10px 0;border-bottom:1px solid var(--line)}.al b{display:block}.al summary{cursor:pointer;min-height:32px}.al summary b{display:inline}
 nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom,0px);z-index:5}
 .tab{border:0;background:none;color:var(--mut);font:600 12px Figtree,system-ui,sans-serif;padding:8px 2px 10px;display:grid;justify-items:center;gap:3px;min-height:56px;cursor:pointer}
 .tab svg{width:24px;height:24px}.tab[aria-selected=true]{color:var(--ink)}.tab[aria-selected=true] svg{color:var(--red)}
@@ -69,7 +71,7 @@ nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px
 label{display:block;font-weight:600;margin:14px 0 6px}
 textarea{width:100%;font:15px Figtree,system-ui,sans-serif;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);resize:vertical}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.tot{margin-top:14px;font-variant-numeric:tabular-nums}.tot div{display:flex;justify-content:space-between}.tot b{font-weight:800}
-.btn.sec{background:transparent;color:var(--navy);border:1px solid var(--line)}
+.btn.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
 #f-fac label{display:block;margin:12px 0 4px;font-weight:700}
 input{width:100%;font:16px Figtree,system-ui,sans-serif;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
 .btn{margin-top:18px;width:100%;min-height:48px;border:0;border-radius:12px;background:var(--navy);color:#fff;font:800 17px Figtree,system-ui,sans-serif;cursor:pointer}
@@ -138,14 +140,18 @@ select{width:100%;font:16px Figtree,system-ui,sans-serif;padding:12px;border:1px
   <div class="fig"><span class="lab" id="proglab"></span><svg id="ost" viewBox="0 0 400 210" preserveAspectRatio="xMidYMax meet" role="img" aria-label="Avestruz que saca la cabeza a medida que completas pasos"></svg></div>
   <div class="card next" id="next"></div>
   <div class="kpis" id="kpis"></div>
-  <h3>Esta semana</h3><div id="semana"></div>
+  <p class="card neg" id="aviso-dia" hidden></p>
+  <h3>Lo que va a ir ocurriendo</h3><div id="viene"></div>
+  <button class="btn sec" id="ver-plan" type="button">Ver el plan entero</button>
 </section>
-<section id="plan"><h2>El plan, paso a paso</h2><p class="mut">Marca cada paso cuando esté hecho. Nada se presenta ni se paga sin que tú lo decidas.</p><div id="pasos"></div></section>
+<section id="plan"><h2>Lo que va a ir ocurriendo</h2><p class="mut">Marca cada paso cuando esté hecho. Nada se presenta ni se paga sin que tú lo decidas.</p><div id="pasos"></div>
+  <details class="pleg"><summary id="hechos-n">Hecho</summary><div id="hechos"></div></details>
+  <details class="pleg" id="caja-guardado"><summary>Guardado para más adelante</summary><div id="guardado"></div></details></section>
 <section id="dinero">
   <h2>Últimos movimientos</h2>
   <div class="card" id="movs"></div>
   <h2 id="caja-tit">Caja estimada, mes a mes</h2>
-  <p class="mut" id="caja-sub">Parte de lo que tienes hoy en Bankinter y Revolut. Suma tus ingresos estimados y los cobros de SES del plan, y resta tu gasto medio y los pagos a Hacienda del plan.</p>
+  <p class="mut" id="caja-sub">Parte de lo que tienes hoy en Bankinter y Revolut. Suma tus ingresos estimados y los cobros de SES del plan, y resta tu gasto medio y los pagos a Hacienda del plan. Lo que Hacienda pueda devolverte no se cuenta.</p>
   <div class="legend"><span>Saldo a final de mes</span><span class="r">En negativo</span></div>
   <div id="caja"></div>
   <h3>Tus ingresos y gastos estimados</h3>
@@ -173,7 +179,7 @@ select{width:100%;font:16px Figtree,system-ui,sans-serif;padding:12px;border:1px
   <h3>Lo que baja tu renta de 2026</h3>
   <div class="card" style="padding:4px 12px"><table><thead><tr><th>Concepto</th><th class="num">Ahorro</th></tr></thead><tbody id="d26"></tbody></table></div>
   <p class="note" id="nota-favor"></p>
-  <h3>Alertas de la base</h3><div id="alertas"></div>
+  <h3>Avisos por revisar</h3><div id="alertas"></div>
 </section>
 <section id="papeles"><h2>Papeles que tienes que conseguir</h2><p class="mut">Sin ellos no se cobra lo que está a tu favor.</p><div id="docs"></div></section>
 <section id="facturas">
