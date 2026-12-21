@@ -76,13 +76,17 @@ const impacto = x => x.importe ? (x.quien === 'Antonio' ? -x.importe : +x.import
 function filaPaso(x){
   const h = hecho(x), d = dias(x.fecha), imp = impacto(x);
   const tuyo = x.quien === 'Antonio' || x.quien === 'SES';
+  const chip = x.quien === 'Antonio' ? '' : `<span class="who ${esc(x.quien.replace(/\W/g, ''))}">${esc(nQuien(x.quien))}</span>`;
+  const tit = `${chip}<span class="tt">${esc(x.paso)}</span>${imp ? ` <b class="n ${imp > 0 ? 'pos' : ''}">${signo(imp)}</b>` : ''}`;
   return `<div class="step${h ? ' done' : ''}${!h && d < 0 && x.tipo !== 'espera' ? ' late' : ''}">
     <div class="d">${fd(h && x.hecho ? x.hecho : x.fecha)}<small>${h ? 'hecho' : cuando(d)}</small></div>
-    <div class="t"><span class="who ${esc(x.quien.replace(/\W/g, ''))}">${esc(nQuien(x.quien))}</span><span class="tt">${esc(x.paso)}</span>${imp ? ` <b class="n ${imp > 0 ? 'pos' : ''}">${signo(imp)}</b>` : ''}
-    ${x.detalle ? `<details class="mas"><summary>Ver más</summary><p>${esc(x.detalle)}</p></details>` : ''}</div>
+    <div class="t">${x.detalle ? `<details class="mas"><summary><span>${tit}</span></summary><p>${esc(x.detalle)}</p></details>` : tit}</div>
     ${tuyo || h ? `<button class="chk" data-k="${esc(kPaso(x))}" aria-label="Marcar hecho: ${esc(x.paso)}" aria-pressed="${h}">${tick}</button>` : '<span></span>'}</div>`;
 }
-const porMeses = L => { let mes = ''; return L.map(x => { const m = x.fecha.slice(0, 7), t = m === mes ? '' : `<h3 class="mesp">${nombreMes(m)}</h3>`; mes = m; return t + filaPaso(x); }).join(''); };
+const porMeses = L => { const g = {}; L.forEach(x => (g[x.fecha.slice(0, 7)] ||= []).push(x));
+  return Object.entries(g).map(([m, A]) => `<h3 class="mesp">${nombreMes(m)}</h3><div class="grp">${A.map(filaPaso).join('')}</div>`).join(''); };
+// Nombres llanos para los avisos de la base.
+const AVISO = {'Alquiler sin deducción': 'Alquiler que aún no te deduces', 'Inversión sin certificado/165': 'Certificado de tu inversión en SES', 'Ingreso sin identificar >200 €': 'Ingresos sin explicar', 'PayPal sin detalle': 'Compras de PayPal sin detalle', 'Art. 70 patrimonio': 'Saldos a final de año que faltan', 'Domicilio incoherente': 'Papeles con el domicilio de Córdoba', 'Vivienda sin papeles': 'Piso sin contrato ni fianza', 'Factura sin cobrar': 'Facturas sin cobrar', 'RETA no deducido': 'Cuota de autónomo sin restar', 'IVA devengado sin 303': 'IVA sin presentar', 'Descuadre de saldo': 'Saldos que no cuadran'};
 
 function render(){
   const T = D.pasos || [], P = T.filter(x => x.tipo !== 'guardado'), G = T.filter(x => x.tipo === 'guardado');
@@ -91,37 +95,40 @@ function render(){
   ostrich(n ? H.length / n : 0);
   $('proglab').textContent = H.length === 0 ? 'Cabeza bajo tierra: 0 de ' + n + ' pasos' : H.length === n ? '¡Fuera! ' + n + ' de ' + n + ' pasos' : 'Saliendo: ' + H.length + ' de ' + n + ' pasos';
   const x0 = pend.find(x => x.quien === 'Antonio');
-  if (x0) $('next').innerHTML = `<span class="mut">Lo próximo que te toca · ${fd(x0.fecha)}, ${cuando(dias(x0.fecha))}</span><p style="font-size:19px;font-weight:800;margin:6px 0 4px">${esc(x0.paso)}</p><span class="mut">${esc(x0.detalle || '')}</span>`;
-  else $('next').innerHTML = '<p style="font-size:19px;font-weight:800;margin:0">No te toca nada.</p>';
+  if (x0) { const d0 = dias(x0.fecha);
+  $('next').className = 'card next' + (d0 < 0 ? ' late' : '');
+  $('next').innerHTML = `<span class="eyebrow">Lo próximo · ${fd(x0.fecha)}, ${cuando(d0)}</span><p class="hero">${esc(x0.paso)}</p>${x0.detalle ? `<p class="sub">${esc(x0.detalle)}</p>` : ''}<button class="chk cta" data-k="${esc(kPaso(x0))}" aria-pressed="false">Ya está hecho</button>`; }
+  else $('next').innerHTML = '<p class="hero" style="margin:0">No te toca nada.</p>';
   $('banco-link')?.remove();
   if (D.banco_link){ const a = document.createElement('a'); a.id = 'banco-link'; a.href = D.banco_link.url; a.className = 'btn'; a.style.cssText = 'display:grid;place-items:center;text-decoration:none;margin:0 0 12px';
     a.textContent = 'Autorizar ' + D.banco_link.banco; if (/^https:\/\/[a-z.]*enablebanking\.com\//.test(D.banco_link.url)) $('next').after(a); }
   const SAL = D.saldos || [], total = SAL.reduce((a, x) => a + (+x.saldo || 0), 0);
   const deuda = (D.facturas || []).filter(f => !f.cobrada && dias(f.fecha_emision) <= 0);
   const lim = new Date(hoy.getFullYear(), hoy.getMonth() + 3, 1), prox = pend.filter(x => impacto(x) < 0 && new Date(x.fecha + 'T00:00:00') < lim);
-  $('kpis').innerHTML = [
-    ['Tienes ahora', total, SAL.map(x => x.cuenta.split(' ')[0] + ' ' + eur(x.saldo)).join(' · ')],
-    ['Te debe SES', deuda.reduce((a, f) => a + (+f.neto || 0), 0), deuda.length + ' facturas sin cobrar'],
-    ['Para Hacienda', -prox.reduce((a, x) => a + impacto(x), 0), 'hasta final de ' + MESES[new Date(lim - 1).getMonth()]],
-    ['Gastas al mes', (D.gasto_medio || {}).media || 0, 'media de 6 meses, sin la Visa']]
-    .map(([t, v, s]) => `<div class="card"><span class="mut">${t}</span><b class="n">${eur(v)}</b><span class="mut">${esc(s)}</span></div>`).join('');
-  $('viene').innerHTML = lista.slice(0, 6).map(filaPaso).join('');
+  const cj = calculaCaja(), malCj = cj.filas.find(f => f.saldo < 0);
+$('kpis').innerHTML = `<div class="top"><div class="big"><span class="mut">Tienes ahora</span><b class="n">${eur(total)}</b><span class="sm">en ${SAL.length} cuentas</span></div>
+  <div class="big"><span class="mut">Te debe SES</span><b class="n">${eur(deuda.reduce((a, f) => a + (+f.neto || 0), 0))}</b><span class="sm">${deuda.length} facturas sin cobrar</span></div></div>`;
+  $('kpis2').innerHTML = SAL.map(x => `<div class="lin"><span>${esc(x.cuenta.split(' ')[0])}</span><b class="n">${eur(x.saldo)}</b></div>`).join('') + `
+  <div class="lin"><span>Para Hacienda hasta ${MESES[new Date(lim - 1).getMonth()]}</span><b class="n">${eur(-prox.reduce((a, x) => a + impacto(x), 0))}</b></div>
+  <div class="lin"><span>Gastas al mes, sin la Visa</span><b class="n">${eur((D.gasto_medio || {}).media || 0)}</b></div>
+  <div class="lin"><span>Tu caja, si SES te paga cada mes</span><b class="${malCj ? 'neg' : 'pos'}">${malCj ? 'En rojo en ' + nomMes(malCj.m) : 'Aguanta'}</b></div>`;
+  $('viene').innerHTML = lista.filter(x => x !== x0).slice(0, 4).map(filaPaso).join('');
   $('pasos').innerHTML = porMeses(lista);
   $('hechos-n').textContent = 'Hecho (' + H.length + ')';
   $('hechos').innerHTML = H.slice().reverse().map(filaPaso).join('');
   $('caja-guardado').hidden = !G.length;
-  $('guardado').innerHTML = G.map(x => `<div class="al"><b>${esc(x.paso)}</b><span class="mut">${esc(x.detalle)}</span></div>`).join('');
+  $('guardado').innerHTML = G.map(x => `<details class="al"><summary><span>${esc(x.paso)}</span></summary><p class="mut">${esc(x.detalle)}</p></details>`).join('');
   const viejo = D.al_dia ? Math.floor((Date.now() - new Date(D.al_dia)) / 864e5) : 0;
   $('aviso-dia').hidden = viejo < 3; $('aviso-dia').textContent = 'El plan no se actualiza desde hace ' + viejo + ' días. Tu Mac lo hace cada mañana si está encendido.';
   const caduca = SAL.map(x => [x.cuenta, dias(String(x.valid_until).slice(0,10))]).filter(([, d]) => d <= 15);
   $('movs').innerHTML = (caduca.length ? `<p class="neg">${caduca.map(([c, d]) => esc(c) + ': el permiso del banco caduca ' + cuando(d)).join('<br>')}</p>` : '') +
     ((D.movs || []).length ? D.movs.map(m => `<div class="row" style="grid-template-columns:52px minmax(0,1fr) auto"><span class="mut">${fd(m.fecha)}</span><span>${esc(m.contraparte || m.concepto || '')}<br><span class="mut">${esc(m.cuenta.split(' ')[0])}${m.estado === 'PDNG' ? ' · pendiente' : ''}</span></span><b class="n ${m.importe < 0 ? '' : 'pos'}">${signo(m.importe)}</b></div>`).join('') : '<p class="mut">Sin movimientos todavía.</p>');
   cajaRender();
-  $('anios').innerHTML = (D.anios || []).map(r => `<tr><td><b>${esc(r[0])}</b></td><td class="num n ${r[1] > 0 ? 'pos' : r[1] < 0 ? 'neg' : ''}">${signo(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
-  $('d26').innerHTML = (D.deducciones_2026 || []).map(r => `<tr><td>${esc(r[0])}</td><td class="num n pos">+${eur(r[1])}</td></tr>`).join('');
+  $('anios').innerHTML = (D.anios || []).map(r => `<div class="yr"><b>${esc(r[0])}</b><b class="n ${r[1] > 0 ? 'pos' : r[1] < 0 ? 'neg' : ''}">${signo(r[1])}</b><p>${esc(r[2])}</p></div>`).join('');
+  $('d26').innerHTML = (D.deducciones_2026 || []).map(r => `<div class="yr2"><span>${esc(r[0])}</span><b class="n pos">+${eur(r[1])}</b></div>`).join('');
   $('nota-caja').textContent = D.nota_caja || ''; $('nota-favor').textContent = D.nota_favor || '';
   const AL = {}; for (const a of D.alertas || []) if (!/no aplica/i.test(a.gravedad || '')) (AL[a.alerta] ||= []).push(a);
-  $('alertas').innerHTML = Object.entries(AL).map(([k, L]) => `<details class="al"><summary><b>${esc(k)} (${L.length})</b></summary>${L.map(a => `<p class="mut">${esc(a.anio)} · ${esc(a.detalle)}</p>`).join('')}</details>`).join('') || '<p class="mut">Sin avisos abiertos.</p>';
+  $('alertas').innerHTML = Object.entries(AL).map(([k, L]) => `<details class="al"><summary><span>${esc(AVISO[k] || k)}</span><span class="cnt">${L.length}</span></summary>${L.map(a => `<p class="mut">${esc(a.anio)} · ${esc(a.detalle)}</p>`).join('')}</details>`).join('') || '<p class="mut" style="padding:12px 0;margin:0">Sin avisos abiertos.</p>';
   $('docs').innerHTML = (D.papeles || []).map(r => { const h = !!marcas.get(kPapel(r));
     return `<div class="step${h ? ' done' : ''}" style="grid-template-columns:minmax(0,1fr) 44px"><div class="t"><b class="tt">${esc(r[0])}</b><br><span class="mut">${esc(r[1])}</span></div><button class="chk" data-k="${esc(kPapel(r))}" aria-label="Lo tengo: ${esc(r[0])}" aria-pressed="${h}">${tick}</button></div>`; }).join('');
 }
@@ -203,6 +210,13 @@ document.addEventListener('click', e => {
   const t = e.target.closest('.tab');
   if (t){ document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t));
     document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === t.dataset.v)); window.scrollTo(0, 0); }
+});
+document.addEventListener('click', e => {
+  const s = e.target.closest('.sg'); if (!s) return;
+  const sec = s.closest('section');
+  sec.querySelectorAll('.sg').forEach(x => x.setAttribute('aria-selected', x === s));
+  sec.querySelectorAll('.pane').forEach(p => { p.hidden = p.dataset.p !== s.dataset.p; });
+  window.scrollTo(0, 0);
 });
 async function bancos(){
   ocupado(true);
@@ -305,7 +319,7 @@ $('fx-mes').addEventListener('change', () => { const m = nombreMes($('fx-mes').v
   const F = fxDef(); $('fx-concepto').value = conMes(F.concepto, m); $('fx-desc').value = conMes(F.desc, m); });
 $('f-fac').addEventListener('input', fxTotales);
 $('fx-reset').addEventListener('click', fxRellena);
-document.querySelector('.tab[data-v="facturas"]').addEventListener('click', () => { if (!$('fx-num').value) fxRellena(); });
+document.querySelector('.sg[data-p="facturas"]').addEventListener('click', () => { if (!$('fx-num').value) fxRellena(); });
 
 function fxPdf(f){
   const {jsPDF} = window.jspdf, d = new jsPDF({unit: 'pt', format: 'a4'}), W = 595.28, c = cuentas(f);
@@ -346,7 +360,7 @@ async function avisoFactura(){
   if (hecha) return;
   const b = document.createElement('button'); b.id = 'aviso-fac'; b.className = 'btn'; b.style.margin = '0 0 12px';
   b.textContent = 'Toca generar la factura de ' + nombreMes(ym);
-  b.onclick = () => { document.querySelector('.tab[data-v="facturas"]').click(); fxRellena().then(() => { $('fx-mes').value = ym; $('fx-mes').dispatchEvent(new Event('change')); }); };
+  b.onclick = () => { document.querySelector('.tab[data-v="papeles"]').click(); document.querySelector('.sg[data-p="facturas"]').click(); fxRellena().then(() => { $('fx-mes').value = ym; $('fx-mes').dispatchEvent(new Event('change')); }); };
   $('next').before(b);
 }
 
