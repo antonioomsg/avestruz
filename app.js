@@ -226,7 +226,9 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 
 // ---------- Generar factura (datos editables; PDF en el móvil, copia en Supabase) ----------
 const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
-const FX_DEF = {base: '', iva: 21, irpf: 7, emisor: '', cliente: '', concepto: m => '', desc: m => ''};
+// Los datos de la factura (emisor, cliente, textos e importe) son privados: vienen de Supabase, app_datos.factura_def.
+const fxDef = () => ({base: '', iva: 21, irpf: 7, emisor: '', cliente: '', concepto: '', desc: '', ...((D && D.factura_def) || {})});
+const conMes = (t, m) => String(t).replaceAll('{mes}', m);
 const eur2 = v => (+v || 0).toLocaleString('es-ES', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const r2 = v => Math.round((+v || 0) * 100) / 100;
 const nombreMes = ym => { const [a, m] = ym.split('-'); return MESES[+m - 1] + ' de ' + a; };
@@ -255,14 +257,16 @@ function fxLista(){
 async function fxRellena(){
   const h = new Date(), ym = mesAFacturar() || ymDe(new Date(h.getFullYear(), h.getMonth() - 1, 1));
   $('fx-fecha').value = h.toISOString().slice(0, 10); $('fx-mes').value = ym;
-  $('fx-base').value = FX_DEF.base; $('fx-iva').value = FX_DEF.iva; $('fx-irpf').value = FX_DEF.irpf;
-  $('fx-emisor').value = FX_DEF.emisor; $('fx-cliente').value = FX_DEF.cliente;
-  $('fx-concepto').value = FX_DEF.concepto(nombreMes(ym)); $('fx-desc').value = FX_DEF.desc(nombreMes(ym));
+  const F = fxDef(), m = nombreMes(ym);
+  $('fx-base').value = F.base; $('fx-iva').value = F.iva; $('fx-irpf').value = F.irpf;
+  $('fx-emisor').value = F.emisor; $('fx-cliente').value = F.cliente;
+  $('fx-concepto').value = conMes(F.concepto, m); $('fx-desc').value = conMes(F.desc, m);
+  if (!F.emisor) toast('Faltan tus datos de factura. Pulsa actualizar');
   try{ $('fx-num').value = await siguienteNumero(); }catch(e){}
   fxTotales(); fxLista();
 }
 $('fx-mes').addEventListener('change', () => { const m = nombreMes($('fx-mes').value);
-  $('fx-concepto').value = FX_DEF.concepto(m); $('fx-desc').value = FX_DEF.desc(m); });
+  const F = fxDef(); $('fx-concepto').value = conMes(F.concepto, m); $('fx-desc').value = conMes(F.desc, m); });
 $('f-fac').addEventListener('input', fxTotales);
 $('fx-reset').addEventListener('click', fxRellena);
 document.querySelector('.tab[data-v="facturas"]').addEventListener('click', () => { if (!$('fx-num').value) fxRellena(); });
@@ -313,6 +317,7 @@ async function avisoFactura(){
 $('f-fac').addEventListener('submit', async e => {
   e.preventDefault();
   const f = fx();
+  if (!f.emisor.trim() || !f.cliente.trim() || !(f.base > 0)) { toast('Faltan emisor, cliente o importe'); return; }
   if (!/^\d{4}-\d{3}$/.test(f.num)) { toast('El número debe ser tipo 2026-016'); return; }
   if (fxHechas.some(r => r.numero === f.num) && !confirm(`La ${f.num} ya existe. ¿Sustituirla? Si ya la enviaste, haz mejor una rectificativa.`)) return;
   ocupado(true);
